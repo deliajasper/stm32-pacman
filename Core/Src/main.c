@@ -25,7 +25,7 @@
 #include "Adafruit_ST7735_Macros.h"
 #include "Adafruit_TFTShield18_Macros.h"
 #include "dwt_module.h"
-#include "Adafruit_TFTShield18_API.h" // delia do you see this?
+#include "Adafruit_TFTShield18_API.h" // delia do you see this? // delia do you see this?
 #include "Adafruit_ST7735_API.h"
 #include "stm32h5xx_hal.h"
 
