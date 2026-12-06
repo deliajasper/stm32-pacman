@@ -261,9 +261,6 @@ static const char (* const MAPS[MAP_COUNT])[MAZE_W + 1] = {
 // --- Detection & chase ---
 #define DETECT_BASE         4       // path-tiles at which a ghost notices Pac-Man (+level, +phase)
 #define DETECT_PHASE_STEP   2
-#define CHASE_HYSTERESIS    3       // extra tiles before a ghost gives up the chase
-#define HUNT_LEVEL_PCT      4       // % chance per level of a greedy step while wandering
-#define HUNT_PHASE_PCT      8       // % chance per phase
  
 // --- Dynamic difficulty ---
 // speed bonus (% of ghost base speed) = phase * (DYN_SPEED_BASE_PCT + level * DYN_SPEED_LEVEL_PCT)
@@ -273,9 +270,6 @@ static const char (* const MAPS[MAP_COUNT])[MAZE_W + 1] = {
 // --- Power-ups ---
 #define FRUIT_SPAWN_TICKS   300     // ~10 s
 #define FRUIT_LIFETIME      300     // sits on the map ~10 s
-#define SHOCK_TICKS         30
-#define SHOCK_GROW_PX       2       // ring radius growth per tick
-#define SHOCK_STUN_TICKS    75
 #define PHASE_TICKS         180
 #define TRAIL_TICKS         240
 #define MAGNET_TICKS        240
@@ -376,7 +370,6 @@ static int32_t Ease(int32_t v, int32_t target, int32_t step)
 // DIFFICULTY (static pot level + dynamic scaling with progress)
 // ======================================================================
 static uint8_t  detectRange;     // path-tiles
-static uint8_t  huntPct;         // % greedy steps while wandering
 static uint16_t dynSpeedPct;     // % bonus to ghost speed
  
 static void Difficulty_Update(void)
@@ -394,7 +387,6 @@ static void Difficulty_Update(void)
  
     dynSpeedPct = (uint16_t)(game.phase * (DYN_SPEED_BASE_PCT + game.level * DYN_SPEED_LEVEL_PCT));
     detectRange = (uint8_t)(DETECT_BASE + game.level + game.phase * DETECT_PHASE_STEP);
-    huntPct     = (uint8_t)(game.level * HUNT_LEVEL_PCT + game.phase * HUNT_PHASE_PCT);
 }
 
 // ======================================================================
@@ -539,7 +531,7 @@ void Game_Init(uint8_t level, MapId_t map)
     }
     game.dotsTotal = game.dotsLeft;
  
-    // ,aps with fewer 'G' than MAX_GHOSTS: stack the extras on the first ghost start
+    // Maps with fewer 'G' than MAX_GHOSTS: stack the extras on the first ghost start
     for (uint8_t i = ghostCount; i < MAX_GHOSTS; i++) {
         game.ghosts[i].x = game.ghosts[0].x;
         game.ghosts[i].y = game.ghosts[0].y;
@@ -562,7 +554,6 @@ void Game_Init(uint8_t level, MapId_t map)
         game.ghosts[i].speed = gSpeed;
         game.ghosts[i].chasing = false;
         game.ghosts[i].frozen = false;
-        game.ghosts[i].stunned = false;
         game.ghosts[i].haltTimer = 0;
     }
  
@@ -572,7 +563,6 @@ void Game_Init(uint8_t level, MapId_t map)
     game.powerUp.active = FRUIT_NONE;
     game.powerUp.spawnTimer = FRUIT_SPAWN_TICKS;
     game.powerUp.activeTimer = 0;
-    game.powerUp.shockRadius = 0;
  
     srcTx = srcTy = -1;
     openTx = tileOf(game.pacman.x);
@@ -617,19 +607,14 @@ static void PowerUp_Activate(FruitType_t type)
     PowerUp_t *pu = &game.powerUp;
  
     pu->active = type;
-    pu->shockRadius = 0;
  
     switch (type) {
         case FRUIT_FREEZE:
             pu->activeTimer = FREEZE_TICKS;
             for (int i = 0; i < MAX_GHOSTS; i++) {
                 game.ghosts[i].frozen = true;
-                game.ghosts[i].stunned = false;
                 game.ghosts[i].haltTimer = FREEZE_TICKS;
             }
-            break;
-        case FRUIT_SHOCKWAVE:  
-            pu->activeTimer = SHOCK_TICKS;  
             break;
         case FRUIT_PHASE:      
             pu->activeTimer = PHASE_TICKS;  
@@ -678,25 +663,6 @@ static void PowerUp_Update(void)
  
     // --- running effect ---
     switch (pu->active) {
-        case FRUIT_SHOCKWAVE:
-            if (pu->shockRadius < SHOCK_MAX_RADIUS_PX) {
-                pu->shockRadius += SHOCK_GROW_PX;
-            }
-            for (int i = 0; i < MAX_GHOSTS; i++) {
-                Ghost_t *g = &game.ghosts[i];
-                if (g->frozen || g->stunned) {
-                    continue; // each ghost is hit once per wave
-                }
-                int32_t dx = (g->x - p->x) >> Q;
-                int32_t dy = (g->y - p->y) >> Q;
-                int32_t r = pu->shockRadius;
-                if (dx * dx + dy * dy <= r * r) {
-                    g->stunned = true;
-                    g->haltTimer = SHOCK_STUN_TICKS;
-                }
-            }
-            break;
- 
         case FRUIT_TRAIL:
             if (!isWall(ptx, pty)) {
                 game.trail[pty][ptx] = TRAIL_LIFETIME;
@@ -732,7 +698,6 @@ static void PowerUp_Update(void)
         }
         if (pu->activeTimer == 0) {
             pu->active = FRUIT_NONE;
-            pu->shockRadius = 0;
             // phasing is cleared in Pacman_Update once he is back on an open tile
         }
     }
@@ -867,7 +832,7 @@ static void Pacman_Update(void)
 static void Ghost_Decide(Ghost_t *g, int tx, int ty)
 {
     Direction_t back = Opposite(g->dir);
-    bool greedy = g->chasing || ((Rand() % 100U) < huntPct);
+    bool greedy = g->chasing; // wander randomly until locked on
  
     Direction_t cand[4];
     uint8_t n = 0;
@@ -875,7 +840,7 @@ static void Ghost_Decide(Ghost_t *g, int tx, int ty)
     for (int d = UP; d <= RIGHT; d++) {
         if (isWall(tx + DX[d], ty + DY[d])) continue;
         // Wandering ghosts never U-turn
-        // greedy ones may if it gets them closer
+        // chasing ones may if it gets them closer
         if (!greedy && (Direction_t)d == back) continue;
         cand[n++] = (Direction_t)d;
     }
@@ -933,12 +898,11 @@ static int32_t Ghost_Speed(const Ghost_t *g, int tx, int ty)
  
 static void Ghost_Update(Ghost_t *g)
 {
-    // frozen / stunned: sit still, can't chase
+    // frozen: sit still, can't chase
     if (g->haltTimer > 0) {
         g->haltTimer--;
         if (g->haltTimer == 0) { 
             g->frozen = false; 
-            g->stunned = false; 
         }
         else { 
             g->chasing = false; 
@@ -948,17 +912,8 @@ static void Ghost_Update(Ghost_t *g)
  
     int tx = tileOf(g->x), ty = tileOf(g->y);
  
-    // ---- notice / lose Pacman (path distance with hysteresis) ----
-    uint8_t d = dist[ty][tx];
-    if (g->chasing) {
-        if (d > (uint8_t)(detectRange + CHASE_HYSTERESIS)) {
-            g->chasing = false;
-        }
-    } else {
-        if (d <= detectRange) {
-            g->chasing = true;
-        }
-    }
+    // ---- notice Pacman: chase whenever he is within detectRange path-tiles ----
+    g->chasing = (dist[ty][tx] <= detectRange);
  
     // ---- first decision at spawn ----
     if (g->dir == NONE) {
@@ -1015,7 +970,7 @@ State_t Game_Tick(void)
         return GAME_WIN;
     }
  
-    // ghost contact (frozen / stunned ghosts are harmless)
+    // ghost contact (frozen ghosts are harmless)
     for (int i = 0; i < MAX_GHOSTS; i++) {
         Ghost_t *g = &game.ghosts[i];
         if (g->haltTimer > 0) {
@@ -1079,7 +1034,8 @@ void Pacman_State_Machine(void){
                 Pacman_UI_ShowIdle();
             }
  
-            // Left/Right picks the map; the UI can read it with Pacman_GetMap()
+            // Left/Right picks the map
+            // the UI can read it with Pacman_GetMap()
             if (leftJustPressed) {
                 selectedMap = (MapId_t)((selectedMap + MAP_COUNT - 1) % MAP_COUNT);
                 Pacman_UI_ShowIdle();
@@ -1088,8 +1044,8 @@ void Pacman_State_Machine(void){
                 Pacman_UI_ShowIdle();
             }
  
-            // Read the knob once when Select is pressed.
-            // If the read fails, stay in IDLE so the player can press Select again.
+            // Read the knob once when Select is pressed
+            // If the read fails, stay in IDLE so the player can press Select again
             uint8_t level;
             if (selectJustPressed && ReadDifficulty(&level)) {
                 selectedLevel = level;

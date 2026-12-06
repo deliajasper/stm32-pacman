@@ -23,7 +23,6 @@
 
 // ---------- power-up numbers ----------
 #define MAGNET_RADIUS_PX 28 // magnet pull radius around Pac-Man
-#define SHOCK_MAX_RADIUS_PX 56 // final radius of the shockwave ring
 #define FREEZE_TICKS 120 // ghost freeze length (also haltTimer start)
 #define TRAIL_LIFETIME 150 // ticks a trail tile lasts (value stored in game.trail)
 
@@ -57,8 +56,7 @@ typedef enum {
 
 typedef enum {
     FRUIT_NONE,
-    FRUIT_FREEZE, // ghosts trapped in ice for a few seconds
-    FRUIT_SHOCKWAVE, // expanding ring stuns ghosts it passes over
+    FRUIT_FREEZE, // ghosts trapped in ice for a few seconds, then melt
     FRUIT_PHASE, // PAC-MAN walks through (interior) walls
     FRUIT_TRAIL, // PAC-MAN leaves sludge that slows ghosts
     FRUIT_MAGNET, // pulls in dots within MAGNET_RADIUS_PX
@@ -94,8 +92,7 @@ typedef struct {
     int16_t speed; // base Q8 px/tick, set from level (dynamic bonus added at runtime)
     bool chasing; // true when locked on (drives the LED / chase buzzer)
     bool frozen; // trapped in ice (freeze power-up)
-    bool stunned; // stunned by shockwave
-    uint16_t haltTimer; // ticks left frozen/stunned (0 = free)
+    uint16_t haltTimer; // ticks left frozen (0 = free); use haltTimer / FREEZE_TICKS for the melt animation
 } Ghost_t;
 
 typedef struct {
@@ -111,7 +108,6 @@ typedef struct {
     FruitType_t active; // effect currently running (FRUIT_NONE if none)
     uint16_t spawnTimer; // ticks until next fruit spawns
     uint16_t activeTimer; // ticks remaining for the running effect
-    uint8_t shockRadius; // current shockwave ring radius in pixels (0 when idle)
 } PowerUp_t;
 
 typedef struct {
@@ -136,6 +132,14 @@ extern State_t currentState;
 void Game_Init(uint8_t level, MapId_t map);
 State_t Game_Tick(void);
 bool Game_AnyGhostChasing(void);
+
+// ---------- UI hooks (implemented by the UI partner) ----------
+void Game_DrawFull(void);
+void Game_DrawDirty(void);
+void Pacman_UI_ShowIdle(void);
+void Pacman_UI_ShowCountdown(uint8_t n);
+void Pacman_UI_ShowWin(uint16_t score);
+void Pacman_UI_ShowLose(uint16_t score);
 
 void Pacman_State_Machine(void);
 void Pacman_GPIO_Init(void);
