@@ -133,14 +133,6 @@ void Game_Init(uint8_t level, MapId_t map);
 State_t Game_Tick(void);
 bool Game_AnyGhostChasing(void);
 
-// ---------- UI hooks (implemented by the UI partner) ----------
-void Game_DrawFull(void);
-void Game_DrawDirty(void);
-void Pacman_UI_ShowIdle(void);
-void Pacman_UI_ShowCountdown(uint8_t n);
-void Pacman_UI_ShowWin(uint16_t score);
-void Pacman_UI_ShowLose(uint16_t score);
-
 void Pacman_State_Machine(void);
 void Pacman_GPIO_Init(void);
 void Pacman_ADC_Init(void);
