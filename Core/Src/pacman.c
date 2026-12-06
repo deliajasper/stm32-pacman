@@ -26,6 +26,10 @@
 #define PUPDR_PU(n)   (GPIO_PUPDR_PUPD0_0 << (2 * (n))) // that field set to 01 = pull-up
 #define PIN_NUM(mask) (__builtin_ctz(mask))             // pin n's bit in ODR or IDR
  
+// display:
+// left port middle row -> 9th pin from the right in the top row of CN10
+// right port middle row -> 2nd pin from the right in the top row of CN7
+
 // CHASE LED: PC2 (on while any ghost is chasing)
 #define CHASE_LED_PIN    GPIO_PIN_2
 #define CHASE_LED_PORT   GPIOC
