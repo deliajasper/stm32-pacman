@@ -25,12 +25,13 @@
 #include "Adafruit_ST7735_Macros.h"
 #include "Adafruit_TFTShield18_Macros.h"
 #include "dwt_module.h"
-#include "Adafruit_TFTShield18_API.h" // delia do you see this?
+#include "Adafruit_TFTShield18_API.h" // delia do you see this? // delia do you see this?
 #include "Adafruit_ST7735_API.h"
 #include "stm32h5xx_hal.h"
 
 #include "buzzer.h"
 #include "stopwatch.h"
+#include "pacman.h"
 #include "stm32h5xx_hal_tim.h"
 
 /* USER CODE END Includes */
@@ -192,12 +193,6 @@ int main(void)
 
   /* Place extra user setup code here */
 
-  Display_setTextSize(1, 1);
-  Display_setTextColor(ST7735_BLACK);
-  Display_setCursor(Display_width() / 2 - 57, 10);
-  Display_print("ECE 2049 Stop Watch");
-  Display_setCursor(4, Display_height() - 20);
-  Display_print("B2: start   B1: stop/reset");
 
   buzzerDisable(&buzzer1);                 // buzzer not used in this example
 
