@@ -201,45 +201,16 @@ int main(void)
 
   buzzerDisable(&buzzer1);                 // buzzer not used in this example
 
-  uint32_t lastButtonState = TFTSHIELD_BUTTON_ALL;
-  uint32_t timer_on = 0;
-  uint32_t lastShown = 0xFFFFFFFF;
-
-  displayTime(0);
+  Pacman_GPIO_Init();
+  Pacman_ADC_Init();
+  runTimer2();
 
   while (1)    // Forever loop of the stop watch
   {
-    uint32_t buttons = TFTShield18_readButtons();   // pressed = 0
-
-    if (lastButtonState != buttons)                 // act once per press
-    {
-      if (!(buttons & TFTSHIELD_BUTTON_1))
-      {
-        timer_on = 0;
-        stopTimer2();                    // stop and reset timer
-        GPIOA->BSRR = GPIO_BSRR_BR5;     // turn LED off
-        displayTime(0);
-      }
-      if (!(buttons & TFTSHIELD_BUTTON_2) && !timer_on)
-      {
-        timer_on = 1;
-        runTimer2();                     // starts timer
-        GPIOA->BSRR = GPIO_BSRR_BR5;     // turn LED off
-      }
-    }
-    lastButtonState = buttons;
-
-    uint32_t now = timer;                // read the volatile count once
-    if (timer_on)
-      if (now % 10 == 0 && now != lastShown)   // update display every 1/10th sec
-      {
-        displayTime(now);
-        lastShown = now;
-      }
-
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    Pacman_State_Machine();
   }
   /* USER CODE END 3 */
 }
