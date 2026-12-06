@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include "pacman.h"
 #include "Adafruit_ST7735_Macros.h"
 #include "Adafruit_TFTShield18_Macros.h"
 #include "dwt_module.h"
