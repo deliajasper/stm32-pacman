@@ -197,6 +197,7 @@ int main(void)
   buzzerDisable(&buzzer1);                 // buzzer not used in this example
 
   Pacman_GPIO_Init();
+  Pacman_ADC_Init();
   runTimer2();
 
   while (1)    // Forever loop of the stop watch
