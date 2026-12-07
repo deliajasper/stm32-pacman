@@ -1156,8 +1156,9 @@ void Display_Score(uint16_t score, uint8_t level)
     Display_setCursor(2, 4);
     Display_print(text);
 
-    snprintf(text, sizeof(text), "LVL:%u", (unsigned)level);
-    Display_setCursor(90, 4);
+    // one '+' for each time the difficulty has gone up this game
+    snprintf(text, sizeof(text), "LVL:%u%s", (unsigned)level, (game.phase == 2) ? "++" : ((game.phase == 1) ? "+" : ""));
+    Display_setCursor(84, 4);
     Display_print(text);
 }
 
@@ -1434,6 +1435,63 @@ static void Display_RememberSprites(void)
     }
 }
 
+// -----------------------------------------------------------------------------------------------
+//  MAGNET RING (shows the magnet's pull radius around Pac-Man)
+// -----------------------------------------------------------------------------------------------
+static bool shownMagnetOn;
+static int shownMagnetX, shownMagnetY; // ring center last drawn, maze pixels
+
+// cx, cy = ring center in maze pixels
+static void Display_MagnetRing(int cx, int cy, uint16_t color)
+{
+    // midpoint circle, one pixel at a time so it can be clipped to the maze (never over the score bar)
+    int x = MAGNET_RADIUS_PX;
+    int y = 0;
+    int err = 1 - x;
+    while (x >= y) {
+        const int px[8] = { cx + x, cx + y, cx - y, cx - x, cx - x, cx - y, cx + y, cx + x };
+        const int py[8] = { cy + y, cy + x, cy + x, cy + y, cy - y, cy - x, cy - x, cy - y };
+        for (int i = 0; i < 8; i++) {
+            if (px[i] >= 0 && px[i] < MAZE_W * TILE_PX && py[i] >= 0 && py[i] < MAZE_H * TILE_PX) {
+                Display_drawPixel(px[i], py[i] + HUD_H, color);
+            }
+        }
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x) + 1;
+        }
+    }
+}
+
+// redraw only the tiles the ring passes through
+static void Display_EraseMagnetRing(int cx, int cy)
+{
+    const int r = MAGNET_RADIUS_PX;
+    for (int ty = (cy - r) / TILE_PX; ty <= (cy + r) / TILE_PX; ty++) {
+        for (int tx = (cx - r) / TILE_PX; tx <= (cx + r) / TILE_PX; tx++) {
+            int x0 = tx * TILE_PX, x1 = x0 + TILE_PX - 1;
+            int y0 = ty * TILE_PX, y1 = y0 + TILE_PX - 1;
+            // nearest and farthest point of this tile from the center
+            int nx = (cx < x0) ? x0 : ((cx > x1) ? x1 : cx);
+            int ny = (cy < y0) ? y0 : ((cy > y1) ? y1 : cy);
+            int fx = (cx - x0 > x1 - cx) ? x0 : x1;
+            int fy = (cy - y0 > y1 - cy) ? y0 : y1;
+            int dNear = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
+            int dFar  = (fx - cx) * (fx - cx) + (fy - cy) * (fy - cy);
+            if (dNear <= (r + 1) * (r + 1) && dFar >= (r - 1) * (r - 1)) {
+                Display_Tile(tx, ty); // skips tiles outside the maze
+            }
+        }
+    }
+}
+#define SPEED_UP_SHOW_TICKS 150U // how long the "SPEED UP!" banner stays (150 x 10 ms = 1.5 s)
+static uint8_t shownPhase;       // difficulty phase shown in the score bar
+static bool speedUpShowing;      // true while the banner is up
+static uint32_t speedUpEnd;      // timer value when the banner goes away
+
 void Game_DrawFull(void)
 {
     Display_setRotation(0); // portrait: 128 x 160
@@ -1445,6 +1503,7 @@ void Game_DrawFull(void)
     }
     shownScore = game.score;
     Display_Score(game.score, game.level);
+    shownMagnetOn = false; // the ring is drawn on the next update if the magnet is running
     Display_Sprites();
     Display_RememberSprites();
 }
@@ -1465,6 +1524,17 @@ void Game_DrawOnlyChanged(void)
             changed = true;
         }
     }
+    // 1b. magnet ring: erase the old one when Pac-Man moves or the effect ends
+    bool magnetOn = (game.powerUp.active == FRUIT_MAGNET);
+    int pacX = game.pacman.x >> Q;
+    int pacY = game.pacman.y >> Q;
+    if (shownMagnetOn && (!magnetOn || pacX != shownMagnetX || pacY != shownMagnetY)) {
+        Display_EraseMagnetRing(shownMagnetX, shownMagnetY);
+        changed = true;
+    }
+    if (magnetOn != shownMagnetOn) {
+        changed = true;
+    }
 
     // 2. tiles whose dot / trail / fruit changed
     for (int ty = 0; ty < MAZE_H; ty++) {
@@ -1476,14 +1546,35 @@ void Game_DrawOnlyChanged(void)
         }
     }
 
-    // 3. sprites on top (all of them, an erased tile may have cut into a sprite that did not move)
     if (changed) {
+        if (magnetOn) {
+            Display_MagnetRing(pacX, pacY, FX_MAGNET);
+        }
+        shownMagnetOn = magnetOn;
+        shownMagnetX = pacX;
+        shownMagnetY = pacY;
         Display_Sprites();
         Display_RememberSprites();
     }
 
-    // 4. score bar
-    if (game.score != shownScore) {
+    // 4. score bar, or a red "SPEED UP!" banner for 1.5 s when the difficulty goes up
+    if (game.phase != shownPhase) {
+        shownPhase = game.phase;
+        speedUpShowing = true;
+        speedUpEnd = timer + SPEED_UP_SHOW_TICKS;
+        Display_fillRect(0, 0, Display_width(), HUD_H, RED);
+        Display_setTextSize(1, 1);
+        Display_setTextColor(WHITE);
+        Display_setCursor(37, 4);
+        Display_print("SPEED UP!");
+    }
+    if (speedUpShowing) {
+        if ((int32_t)(speedUpEnd - timer) <= 0) {
+            speedUpShowing = false;
+            shownScore = game.score;
+            Display_Score(game.score, game.level); // back to the normal bar, now with an extra '+'
+        }
+    } else if (game.score != shownScore) {
         shownScore = game.score;
         Display_Score(game.score, game.level);
     }
@@ -1492,14 +1583,38 @@ void Game_DrawOnlyChanged(void)
 // -----------------------------------------------------------------------------------------------
 //  BUZZER (plays a tone while a ghost is chasing)
 // -----------------------------------------------------------------------------------------------
-static void ChaseTone_Set(bool on)
+#define DOT_BEEP_TICKS 4U   // dot blip length in timer ticks (4 x 10 ms = 40 ms)
+
+static uint32_t dotBeepEnd; // timer value when the current dot blip stops
+static uint8_t buzzerMode;  // what the buzzer is playing now: 0 off, 1 chase tone, 2 dot blip
+
+// Dot blip wins over the chase tone; the note is only changed when the mode changes.
+static void Buzzer_Update(bool chasing)
 {
-    if (on && !buzzer1.currBuzzerState) {
-        buzzerSetNote(&buzzer1, NOTE_A, 1);
-        buzzerEnable(&buzzer1);
-    } else if (!on && buzzer1.currBuzzerState) {
-        buzzerDisable(&buzzer1);
+    uint8_t mode = ((int32_t)(dotBeepEnd - timer) > 0) ? 2U : (chasing ? 1U : 0U);
+    if (mode == buzzerMode) {
+        return;
     }
+    buzzerMode = mode;
+
+    if (mode == 0U) {
+        buzzerDisable(&buzzer1);
+        return;
+    }
+    if (mode == 2U) {
+        buzzerSetNote(&buzzer1, NOTE_E, 2); // short high note for a dot
+    } else {
+        buzzerSetNote(&buzzer1, NOTE_A, 1); // chase tone
+    }
+    if (!buzzer1.currBuzzerState) {
+        buzzerEnable(&buzzer1);
+    }
+}
+
+static void Buzzer_Off(void)
+{
+    dotBeepEnd = timer; // cancel any blip still playing
+    Buzzer_Update(false);
 }
 
 
@@ -1509,6 +1624,7 @@ void Pacman_State_Machine(void){
     // ---- inputs (active low) ----
     uint32_t buttons = TFTShield18_readButtons();
     // the shield's LEFT now points up the screen, RIGHT down, DOWN left and UP right.
+    bool selectPressed = (buttons & TFTSHIELD_BUTTON_IN)    == 0;
     bool upPressed     = (buttons & TFTSHIELD_BUTTON_LEFT)  == 0;
     bool downPressed   = (buttons & TFTSHIELD_BUTTON_RIGHT) == 0;
     bool leftPressed   = (buttons & TFTSHIELD_BUTTON_DOWN)  == 0;
@@ -1532,7 +1648,7 @@ void Pacman_State_Machine(void){
         case IDLE: {
             if (entered) {
                 ChaseLed_Set(false);
-                ChaseTone_Set(false);
+                Buzzer_Off();
                 Display_Welcome(selectedLevel, selectedMap);
             }
  
@@ -1604,6 +1720,7 @@ void Pacman_State_Machine(void){
  
             // Fixed timestep, with a small catch-up limit so a slow frame can't spiral
             State_t result = PLAY_SEQUENCE;
+            uint16_t dotsBefore = game.dotsLeft;
             bool ticked = false;
             uint8_t steps = 0;
             while (result == PLAY_SEQUENCE && (timer - lastGameTick) >= GAME_TICK_TIMER_TICKS) {
@@ -1619,7 +1736,10 @@ void Pacman_State_Machine(void){
             // LED and buzzer both flag a ghost locked on
             bool chasing = Game_AnyGhostChasing();
             ChaseLed_Set(chasing);
-            ChaseTone_Set(chasing);
+                        if (game.dotsLeft < dotsBefore) {
+                dotBeepEnd = timer + DOT_BEEP_TICKS; // a dot was eaten: start a short blip
+            }
+            Buzzer_Update(chasing);
             
             if (ticked) {
                 Game_DrawOnlyChanged();
@@ -1627,7 +1747,7 @@ void Pacman_State_Machine(void){
  
             if (result != PLAY_SEQUENCE) {
                 ChaseLed_Set(false);
-                ChaseTone_Set(false);
+                Buzzer_Off();
                 currentState = result;
             }
             break;
