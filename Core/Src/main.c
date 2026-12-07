@@ -22,15 +22,17 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include "pacman.h"
 #include "Adafruit_ST7735_Macros.h"
 #include "Adafruit_TFTShield18_Macros.h"
 #include "dwt_module.h"
-#include "Adafruit_TFTShield18_API.h" // delia do you see this?
+#include "Adafruit_TFTShield18_API.h" // delia do you see this? // delia do you see this?
 #include "Adafruit_ST7735_API.h"
 #include "stm32h5xx_hal.h"
 
 #include "buzzer.h"
 #include "stopwatch.h"
+#include "pacman.h"
 #include "stm32h5xx_hal_tim.h"
 
 /* USER CODE END Includes */
@@ -192,54 +194,19 @@ int main(void)
 
   /* Place extra user setup code here */
 
-  Display_setTextSize(1, 1);
-  Display_setTextColor(ST7735_BLACK);
-  Display_setCursor(Display_width() / 2 - 57, 10);
-  Display_print("ECE 2049 Stop Watch");
-  Display_setCursor(4, Display_height() - 20);
-  Display_print("B2: start   B1: stop/reset");
 
   buzzerDisable(&buzzer1);                 // buzzer not used in this example
 
-  uint32_t lastButtonState = TFTSHIELD_BUTTON_ALL;
-  uint32_t timer_on = 0;
-  uint32_t lastShown = 0xFFFFFFFF;
-
-  displayTime(0);
+  Pacman_GPIO_Init();
+  Pacman_ADC_Init();
+  runTimer2();
 
   while (1)    // Forever loop of the stop watch
   {
-    uint32_t buttons = TFTShield18_readButtons();   // pressed = 0
-
-    if (lastButtonState != buttons)                 // act once per press
-    {
-      if (!(buttons & TFTSHIELD_BUTTON_1))
-      {
-        timer_on = 0;
-        stopTimer2();                    // stop and reset timer
-        GPIOA->BSRR = GPIO_BSRR_BR5;     // turn LED off
-        displayTime(0);
-      }
-      if (!(buttons & TFTSHIELD_BUTTON_2) && !timer_on)
-      {
-        timer_on = 1;
-        runTimer2();                     // starts timer
-        GPIOA->BSRR = GPIO_BSRR_BR5;     // turn LED off
-      }
-    }
-    lastButtonState = buttons;
-
-    uint32_t now = timer;                // read the volatile count once
-    if (timer_on)
-      if (now % 10 == 0 && now != lastShown)   // update display every 1/10th sec
-      {
-        displayTime(now);
-        lastShown = now;
-      }
-
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    Pacman_State_Machine();
   }
   /* USER CODE END 3 */
 }
