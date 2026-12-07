@@ -46,6 +46,30 @@
 #define PINK    0xF81F
 #define CYAN    0x07FF
 #define GREEN   0x07E0
+#define ORANGE   0xFD20
+#define SLUDGE   0x0320
+#define ICE_BLUE 0x867F
+#define SAND     0xD5A6
+#define GRAY     0x8410
+#define PEACH    0xFED7
+
+// POWERUP COLORS
+#define FX_ICE_DARK      0x249F
+#define FX_ICE_LIGHT     0x867F
+#define FX_ICE_HIGHLIGHT 0xDFFF
+#define FX_PHASE         0xF81F
+#define FX_SLUDGE_NEW    0x05E0
+#define FX_SLUDGE_MID    0x03E0
+#define FX_SLUDGE_OLD    0x01E0
+#define FX_MAGNET        0xF800
+
+// Power-up graphics dimensions
+#define PHASE_RADIUS     5
+#define ICE_BLOCK_RADIUS 4
+#define MAGNET_ICON_SIZE 7
+
+// BUZZER object lives in main.c
+extern Buzzer buzzer1;
 
 // ======================================================================
 // PACMAN PERIPHERAL SETUP
@@ -1016,22 +1040,10 @@ uint8_t Pacman_GetCountdown(void) {
 MapId_t Pacman_GetMap(void) { 
     return selectedMap; 
 }
-// COLORS USED
-// base colors selected from: https://upload.vidi-x.org/code/colour_code.html
-
-
-// Define the states of the Guitar Hero game
-typedef enum{
-    IDLE,
-    COUNTDOWN,
-    PLAY_SEQUENCE,
-    GAME_WIN,
-    GAME_LOSE
-} State_t;
 
 void Display_Init(void)
 {
-    Display_setRotation(1);
+    Display_setRotation(0);
     Display_fillScreen(BLACK);
 }
 
@@ -1044,142 +1056,170 @@ void Display_Level(uint8_t level)
     char text[20];
 
     // Clear previous level
-    Display_fillRect(20, 64, 120, 20, BLACK);
+    Display_fillRect(6, 74, 116, 20, BLACK);
     // display current level
     snprintf(text, sizeof(text), "LEVEL: %d", level);
     Display_setTextSize(2, 2);
     Display_setTextColor(WHITE);
-    Display_setCursor(26, 67);
+    Display_setCursor(16, 76);
     Display_print(text);
 }
 
-void Display_Welcome(uint8_t level)
+// array of "strings", has to be pointers because C doesnt have native strings
+static const char *MAP_NAMES[MAP_COUNT] = { "STANDARD", "JUNGLE", "DESERT", "TUNDRA" };
+
+void Display_Map(MapId_t map)
 {
+    char text[24];
+
+    // Clear previous map name and show the current one
+    Display_fillRect(6, 102, 116, 8, BLACK);
+    snprintf(text, sizeof(text), "< MAP: %s >", MAP_NAMES[map]);
+    Display_setTextSize(1, 1);
+    Display_setTextColor(CYAN);
+    Display_setCursor(64 - 3 * (int)strlen(text), 102);
+    Display_print(text);
+}
+
+void Display_Welcome(uint8_t level, MapId_t map)
+{
+    // all screens are drawn in portrait (128 x 160), same as the game
+    Display_setRotation(0);
     Display_fillScreen(BLACK);
     // Blue border
-    Display_fillRect(4, 4, 152, 2, BLUE);
-    Display_fillRect(4, 122, 152, 2, BLUE);
-    Display_fillRect(4, 4, 2, 120, BLUE);
-    Display_fillRect(154, 4, 2, 120, BLUE);
+    Display_fillRect(2, 2, 124, 2, BLUE);
+    Display_fillRect(2, 156, 124, 2, BLUE);
+    Display_fillRect(2, 2, 2, 156, BLUE);
+    Display_fillRect(124, 2, 2, 156, BLUE);
 
     // GAME TITLE
     Display_setTextColor(YELLOW);
     Display_setTextSize(3, 3);
-    Display_setCursor(26, 12);
+    Display_setCursor(10, 14);
     Display_print("PACMAN");
 
     // PACMAN DECAL
-    Display_fillCircle(36, 48, 10, YELLOW);
-    Display_fillRect(36, 45, 11, 6, BLACK);
+    Display_fillCircle(20, 52, 10, YELLOW);
+    Display_fillRect(20, 49, 11, 6, BLACK);
 
     // DOTS
-    Display_fillCircle(56, 48, 2, WHITE);
-    Display_fillCircle(68, 48, 2, WHITE);
-    Display_fillCircle(80, 48, 2, WHITE);
+    Display_fillCircle(38, 52, 2, WHITE);
+    Display_fillCircle(48, 52, 2, WHITE);
+    Display_fillCircle(58, 52, 2, WHITE);
 
     // GHOST DECALS
-    Display_fillCircle(100, 48, 8, RED);
-    Display_fillRect(92, 48, 17, 8, RED);
-    Display_fillCircle(123, 48, 8, PINK);
-    Display_fillRect(115, 48, 17, 8, PINK);
+    Display_fillCircle(78, 52, 8, RED);
+    Display_fillRect(70, 52, 17, 8, RED);
+    Display_fillCircle(102, 52, 8, PINK);
+    Display_fillRect(94, 52, 17, 8, PINK);
 
-    // STARTING TEXT
+    // Difficulty and map
+    Display_Level(level);
+    Display_Map(map);
+    // Instructions
     Display_setTextColor(WHITE);
     Display_setTextSize(1, 1);
-    Display_setCursor(8, 90);
-    Display_print("Turn knob to set level");
-    Display_setCursor(12, 108);
-    Display_print("Press joystick to begin");
-    Display_Level(level);
+    Display_setCursor(7, 124);
+    Display_print("Knob: LVL  L/R: MAP");
+    Display_setCursor(4, 138);
+    Display_print("Press Select to play");
 }
 
 void Display_Countdown(uint8_t count)
 {
     char text[4];
+    Display_setRotation(0);
     Display_fillScreen(BLACK);
     // displays countdown text
     Display_setTextSize(2, 2);
     Display_setTextColor(WHITE);
-    Display_setCursor(20, 15);
+    Display_setCursor(4, 20);
     Display_print("GET READY!");
     // displays the number passed in, may have to reformat with others code
     snprintf(text, sizeof(text), "%d", count);
     // displays the countdown number
     Display_setTextSize(8, 8);
     Display_setTextColor(YELLOW);
-    Display_setCursor(56, 45);
+    Display_setCursor(40, 60);
     Display_print(text);
 }
 
 void Display_Score(uint16_t score, uint8_t level)
 {
     char text[20];
-    // clear top text bar 
-    Display_fillRect(0, 0, SCREEN_WIDTH, 16, BLACK);
+
+    Display_fillRect(0, 0, Display_width(), HUD_H, BLACK);
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
-    // display score and level text
-    snprintf(text, sizeof(text), "Score: %d", score);
+
+    snprintf(text, sizeof(text), "Score:%u", (unsigned)score);
     Display_setCursor(2, 4);
     Display_print(text);
-    snprintf(text, sizeof(text), "Level: %d", level);
-    Display_setCursor(100, 4);
+
+    snprintf(text, sizeof(text), "LVL:%u", (unsigned)level);
+    Display_setCursor(90, 4);
     Display_print(text);
 }
 
 void Display_GameWin(uint16_t score)
 {
     char text[20];
+    Display_setRotation(0); // back to portrait for the menus
     Display_fillScreen(BLACK);
     // display winning text
     Display_setTextSize(2, 2);
     Display_setTextColor(GREEN);
-    Display_setCursor(32, 15);
+    Display_setCursor(16, 20);
     Display_print("YOU WIN!");
 
     // Final score and return text
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
-    Display_setCursor(47, 55);
+    Display_setCursor(31, 60);
     Display_print("FINAL SCORE");
     // Display score
     snprintf(text, sizeof(text), "%d", score);
     Display_setTextSize(3, 3);
     Display_setTextColor(YELLOW);
-    Display_setCursor(80 - 9 * (int)strlen(text), 70);
+   Display_setCursor(64 - 9 * (int)strlen(text), 76);
     Display_print(text);
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
-    Display_setCursor(8, 110);
-    Display_print("Press joystick to return");
+    Display_setCursor(22, 130);
+    Display_print("Press joystick");
+    Display_setCursor(37, 142);
+    Display_print("to return");
 }
 
 void Display_GameLose(uint16_t score)
 {
     char text[20];
+    Display_setRotation(0); // back to portrait for the menus
     Display_fillScreen(BLACK);
     // display losing text
     Display_setTextSize(2, 2);
     Display_setTextColor(RED);
-    Display_setCursor(26, 15);
+    Display_setCursor(10, 20);
     Display_print("GAME OVER");
 
     // Final score text
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
-    Display_setCursor(47, 55);
+    Display_setCursor(31, 60);
     Display_print("FINAL SCORE");
     // Display score
     snprintf(text, sizeof(text), "%d", score);
     Display_setTextSize(3, 3);
     Display_setTextColor(YELLOW);
-    Display_setCursor(80 - 9 * (int)strlen(text), 70);
+    Display_setCursor(64 - 9 * (int)strlen(text), 76);
     Display_print(text);
     // Return instructions
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
-    Display_setCursor(8, 110);
-    Display_print("Press joystick to return");
+    Display_setCursor(22, 130);
+    Display_print("Press joystick");
+    Display_setCursor(37, 142);
+    Display_print("to return");
 }
 
 
@@ -1187,8 +1227,97 @@ void Display_GameLose(uint16_t score)
 //  MAZE DRAWING METHODS
 // -----------------------------------------------------------------------------------------------
 
-// ADD MAZE CODE
+// The game is drawn in portrait (128 x 160): 16 px score bar on top, then the 16 x 18 tile maze.
+// Only tiles that changed are redrawn each tick so the display keeps up.
 
+static const uint16_t WALL_COLOR[MAP_COUNT] = { BLUE, GREEN, ORANGE, WHITE };
+
+// what a tile currently looks like (dot, trail, fruit); used to spot tiles that need a redraw
+static uint8_t shownTile[MAZE_H][MAZE_W];
+static uint16_t shownScore;
+
+
+static uint8_t TileLook(int tx, int ty)
+{
+    uint8_t look = game.dots[ty][tx] ? 1U : 0U;
+    if (game.trail[ty][tx]) {
+        look |= 2U;
+    }
+    const Fruit_t *f = &game.powerUp.fruit;
+    if (f->is_active && f->tx == tx && f->ty == ty) {
+        look |= (uint8_t)(f->type << 2);
+    }
+    return look;
+}
+
+static void Display_Tile(int tx, int ty)
+{
+    if (!inBounds(tx, ty)) {
+        return;
+    }
+    int x = tx * TILE_PX;
+    int y = ty * TILE_PX + HUD_H;
+    int cx = x + TILE_PX / 2;
+    int cy = y + TILE_PX / 2;
+    Tile_t t = game.maze[ty][tx];
+
+    // background (terrain)
+    uint16_t bg = BLACK;
+    if (t == WALL) {
+        bg = WALL_COLOR[game.map];
+    } else if (game.trail[ty][tx]) {
+        bg = SLUDGE;
+    } else if (t == ICE) {
+        bg = ICE_BLUE;
+    } else if (t == QUICKSAND) {
+        bg = SAND;
+    } else if (BeltDir(t) != NONE) {
+        bg = GRAY;
+    }
+    Display_fillRect(x, y, TILE_PX, TILE_PX, bg);
+
+    // conveyor arrow
+    switch (t) {
+        case BELT_UP:
+            Display_fillTriangle(cx - 2, cy + 1, cx + 1, cy + 1, cx - 1, cy - 2, BLACK);
+            break;
+        case BELT_DOWN:
+            Display_fillTriangle(cx - 2, cy - 2, cx + 1, cy - 2, cx - 1, cy + 1, BLACK);
+            break;
+        case BELT_LEFT:
+            Display_fillTriangle(cx + 1, cy - 2, cx + 1, cy + 1, cx - 2, cy - 1, BLACK);
+            break;
+        case BELT_RIGHT:
+            Display_fillTriangle(cx - 2, cy - 2, cx - 2, cy + 1, cx + 1, cy - 1, BLACK);
+            break;
+        default:
+            break;
+    }
+
+    // dot
+    if (game.dots[ty][tx]) {
+        Display_fillRect(cx - 1, cy - 1, 2, 2, PEACH);
+    }
+
+    // fruit (color shows the power-up)
+    const Fruit_t *f = &game.powerUp.fruit;
+    if (f->is_active && f->tx == tx && f->ty == ty) {
+        static const uint16_t FRUIT_COLOR[FRUIT_TYPE_COUNT] = { BLACK, CYAN, PINK, GREEN, RED };
+        Display_fillCircle(cx - 1, cy - 1, 3, FRUIT_COLOR[f->type]);
+    }
+
+    shownTile[ty][tx] = TileLook(tx, ty);
+}
+
+// redraw the tiles under a sprite's 7x7 box (pixel center px, py in maze space)
+static void Display_EraseSprite(int px, int py)
+{
+    for (int ty = (py - 3) / TILE_PX; ty <= (py + 3) / TILE_PX; ty++) {
+        for (int tx = (px - 3) / TILE_PX; tx <= (px + 3) / TILE_PX; tx++) {
+            Display_Tile(tx, ty);
+        }
+    }
+}
 
 // -----------------------------------------------------------------------------------------------
 //  CHARACTER DRAWING METHODS
@@ -1196,43 +1325,52 @@ void Display_GameLose(uint16_t score)
 
 // POSITION_T = X, Y
 // DIRECTION_T = UP, DOWN, LEFT, RIGHT
-// FILL IN TILE SIZE W/ OTHER CODE
-void Display_Pacman(Position_t pos, Direction_t direction, bool mouthOpen)
+void Display_Pacman(int x, int y,
+                    Direction_t direction,
+                    bool mouthOpen,
+                    uint16_t color)
 {
-    int x = pos.x * TILE_SIZE + TILE_SIZE / 2;
-    int y = pos.y * TILE_SIZE + TILE_SIZE / 2 + MAZE_BORDER_OFFSET_Y;
-
-    // Pacman's body
-    Display_fillCircle(x, y, 3, YELLOW);
-    // if mouth is closed, its just a circle
-    if (!mouthOpen)
-    { return; }
-
-    // draws mouth based on movement direction
-    switch (direction)
+    for (int dy = -3; dy <= 3; dy++)
     {
-        case UP:
-            Display_fillRect(x - 1, y - 3, 3, 4, BLACK);
-            break;
+        for (int dx = -3; dx <= 3; dx++){
+            // Outside Pacman's circular body
+            if (dx * dx + dy * dy > 10) continue;
+            bool mouth = false;
+            if (mouthOpen){
+                switch (direction){
+                    case UP:
+                        mouth = dy <= 0 &&
+                                dx >= -1 && dx <= 1;
+                        break;
 
-        case DOWN:
-            Display_fillRect(x - 1, y, 3, 4, BLACK);
-            break;
+                    case DOWN:
+                        mouth = dy >= 0 &&
+                                dx >= -1 && dx <= 1;
+                        break;
 
-        case LEFT:
-            Display_fillRect(x - 3, y - 1, 4, 3, BLACK);
-            break;
+                    case LEFT:
+                        mouth = dx <= 0 &&
+                                dy >= -1 && dy <= 1;
+                        break;
 
-        case RIGHT:
-            Display_fillRect(x, y - 1, 4, 3, BLACK);
-            break;
+                    case RIGHT:
+                    default:
+                        mouth = dx >= 0 &&
+                                dy >= -1 && dy <= 1;
+                        break;
+                }
+            }
+            // Leave the background visible in the mouth
+            if (!mouth)
+            {
+                Display_fillRect(x + dx, y + dy, 1, 1, color);
+            }
+        }
     }
 }
 
-void Display_Ghost(Position_t pos, uint16_t color, bool chasing)
+void Display_Ghost(int x, int y, uint16_t color, bool chasing)
 {
-    int x = pos.x * TILE_SIZE + TILE_SIZE / 2;
-    int y = pos.y * TILE_SIZE + TILE_SIZE / 2 + MAZE_BORDER_OFFSET_Y;
     // Head
     Display_fillCircle(x, y, 3, color);
     // Body
@@ -1246,14 +1384,135 @@ void Display_Ghost(Position_t pos, uint16_t color, bool chasing)
     Display_fillRect(x + 1, y - 1, 2, 2, eyeColor);
 }
 
+
+// -----------------------------------------------------------------------------------------------
+//  FRAME DRAWING (called from the state machine)
+// -----------------------------------------------------------------------------------------------
+typedef struct {
+    int x; // last drawn center, maze pixels
+    int y;
+    uint8_t look; // last drawn mouth / eyes / color state
+} Shown_t;
+
+static Shown_t shownPac;
+static Shown_t shownGhost[MAX_GHOSTS];
+static const uint16_t GHOST_COLOR[4] = { RED, PINK, CYAN, ORANGE };
+
+static void Display_Sprites(void)
+{
+    const Pacman_t *p = &game.pacman;
+    // facing from the eased heading: 0 right, 1 down, 2 left, 3 up
+    static const Direction_t FACING[4] = { RIGHT, DOWN, LEFT, UP };
+    bool mouthOpen = (p->speed > 0) && ((timer / 10U) & 1U);
+    Display_Pacman(p->x >> Q, (p->y >> Q) + HUD_H, FACING[((p->heading + 32) >> 6) & 3],
+                   mouthOpen, p->phasing ? WHITE : YELLOW);
+
+    for (int i = 0; i < MAX_GHOSTS; i++) {
+        const Ghost_t *g = &game.ghosts[i];
+        Display_Ghost(g->x >> Q, (g->y >> Q) + HUD_H, g->frozen ? ICE_BLUE : GHOST_COLOR[i], g->chasing);
+    }
+}
+
+static uint8_t PacLook(void)
+{
+    const Pacman_t *p = &game.pacman;
+    bool mouthOpen = (p->speed > 0) && ((timer / 10U) & 1U);
+    return (uint8_t)((((p->heading + 32) >> 6) & 3) | (mouthOpen << 2) | (p->phasing << 3));
+}
+
+static uint8_t GhostLook(const Ghost_t *g)
+{
+    return (uint8_t)(g->chasing | (g->frozen << 1));
+}
+
+// remember where every sprite was drawn
+static void Display_RememberSprites(void)
+{
+    shownPac = (Shown_t){ game.pacman.x >> Q, game.pacman.y >> Q, PacLook() };
+    for (int i = 0; i < MAX_GHOSTS; i++) {
+        shownGhost[i] = (Shown_t){ game.ghosts[i].x >> Q, game.ghosts[i].y >> Q, GhostLook(&game.ghosts[i]) };
+    }
+}
+
+void Game_DrawFull(void)
+{
+    Display_setRotation(0); // portrait: 128 x 160
+    Display_fillScreen(BLACK);
+    for (int ty = 0; ty < MAZE_H; ty++) {
+        for (int tx = 0; tx < MAZE_W; tx++) {
+            Display_Tile(tx, ty);
+        }
+    }
+    shownScore = game.score;
+    Display_Score(game.score, game.level);
+    Display_Sprites();
+    Display_RememberSprites();
+}
+
+void Game_DrawOnlyChanged(void)
+{
+    bool changed = false;
+
+    // 1. erase sprites that moved or changed look
+    if ((game.pacman.x >> Q) != shownPac.x || (game.pacman.y >> Q) != shownPac.y || PacLook() != shownPac.look) {
+        Display_EraseSprite(shownPac.x, shownPac.y);
+        changed = true;
+    }
+    for (int i = 0; i < MAX_GHOSTS; i++) {
+        const Ghost_t *g = &game.ghosts[i];
+        if ((g->x >> Q) != shownGhost[i].x || (g->y >> Q) != shownGhost[i].y || GhostLook(g) != shownGhost[i].look) {
+            Display_EraseSprite(shownGhost[i].x, shownGhost[i].y);
+            changed = true;
+        }
+    }
+
+    // 2. tiles whose dot / trail / fruit changed
+    for (int ty = 0; ty < MAZE_H; ty++) {
+        for (int tx = 0; tx < MAZE_W; tx++) {
+            if (TileLook(tx, ty) != shownTile[ty][tx]) {
+                Display_Tile(tx, ty);
+                changed = true;
+            }
+        }
+    }
+
+    // 3. sprites on top (all of them, an erased tile may have cut into a sprite that did not move)
+    if (changed) {
+        Display_Sprites();
+        Display_RememberSprites();
+    }
+
+    // 4. score bar
+    if (game.score != shownScore) {
+        shownScore = game.score;
+        Display_Score(game.score, game.level);
+    }
+}
+
+// -----------------------------------------------------------------------------------------------
+//  BUZZER (plays a tone while a ghost is chasing)
+// -----------------------------------------------------------------------------------------------
+static void ChaseTone_Set(bool on)
+{
+    if (on && !buzzer1.currBuzzerState) {
+        buzzerSetNote(&buzzer1, NOTE_A, 1);
+        buzzerEnable(&buzzer1);
+    } else if (!on && buzzer1.currBuzzerState) {
+        buzzerDisable(&buzzer1);
+    }
+}
+
+
+
+
 void Pacman_State_Machine(void){
     // ---- inputs (active low) ----
     uint32_t buttons = TFTShield18_readButtons();
-    bool selectPressed = (buttons & TFTSHIELD_BUTTON_IN)    == 0;
-    bool upPressed     = (buttons & TFTSHIELD_BUTTON_UP)    == 0;
-    bool downPressed   = (buttons & TFTSHIELD_BUTTON_DOWN)  == 0;
-    bool leftPressed   = (buttons & TFTSHIELD_BUTTON_LEFT)  == 0;
-    bool rightPressed  = (buttons & TFTSHIELD_BUTTON_RIGHT) == 0;
+    // the shield's LEFT now points up the screen, RIGHT down, DOWN left and UP right.
+    bool upPressed     = (buttons & TFTSHIELD_BUTTON_LEFT)  == 0;
+    bool downPressed   = (buttons & TFTSHIELD_BUTTON_RIGHT) == 0;
+    bool leftPressed   = (buttons & TFTSHIELD_BUTTON_DOWN)  == 0;
+    bool rightPressed  = (buttons & TFTSHIELD_BUTTON_UP)    == 0;
  
     static bool wasSelect = false, wasLeft = false, wasRight = false;
     bool selectJustPressed = selectPressed && !wasSelect;
@@ -1273,23 +1532,31 @@ void Pacman_State_Machine(void){
         case IDLE: {
             if (entered) {
                 ChaseLed_Set(false);
-                Pacman_UI_ShowIdle();
+                ChaseTone_Set(false);
+                Display_Welcome(selectedLevel, selectedMap);
             }
  
             // Left/Right picks the map
             // the UI can read it with Pacman_GetMap()
             if (leftJustPressed) {
                 selectedMap = (MapId_t)((selectedMap + MAP_COUNT - 1) % MAP_COUNT);
-                Pacman_UI_ShowIdle();
+                Display_Map(selectedMap);
             } else if (rightJustPressed) {
                 selectedMap = (MapId_t)((selectedMap + 1) % MAP_COUNT);
-                Pacman_UI_ShowIdle();
+                Display_Map(selectedMap);
             }
  
             // Read the knob once when Select is pressed
             // If the read fails, stay in IDLE so the player can press Select again
             uint8_t level;
-            if (selectJustPressed && ReadDifficulty(&level)) {
+            // Read potentiometer and update display
+            if (ReadDifficulty(&level)){
+                if (level != selectedLevel){
+                    selectedLevel = level;
+                    Display_Level(selectedLevel);
+                }
+            }
+            if (selectJustPressed) {
                 selectedLevel = level;
                 Game_Init(selectedLevel, selectedMap); // maze is loaded while the countdown shows
                 countdownStartTick = timer;
@@ -1312,7 +1579,7 @@ void Pacman_State_Machine(void){
                 countdownNumber = (uint8_t)(3U - elapsedSeconds);
                 if (countdownNumber != shownCountdown) {
                     shownCountdown = countdownNumber;
-                    Pacman_UI_ShowCountdown(countdownNumber);
+                    Display_Countdown(countdownNumber);
                 }
             }
             break;
@@ -1349,17 +1616,18 @@ void Pacman_State_Machine(void){
                 ticked = true;
             }
  
-            ChaseLed_Set(Game_AnyGhostChasing());
-            
-            // TODO(buzzer): start/stop chase tone here too
-            
+            // LED and buzzer both flag a ghost locked on
+            bool chasing = Game_AnyGhostChasing();
+            ChaseLed_Set(chasing);
+            ChaseTone_Set(chasing);
             
             if (ticked) {
-                Game_DrawDirty();
+                Game_DrawOnlyChanged();
             }
  
             if (result != PLAY_SEQUENCE) {
                 ChaseLed_Set(false);
+                ChaseTone_Set(false);
                 currentState = result;
             }
             break;
@@ -1367,7 +1635,7 @@ void Pacman_State_Machine(void){
  
         case GAME_WIN:
             if (entered) {
-                Pacman_UI_ShowWin(game.score);
+                Display_GameWin(game.score);
             }
             if (selectJustPressed) {
                 currentState = IDLE;
@@ -1376,7 +1644,7 @@ void Pacman_State_Machine(void){
  
         case GAME_LOSE:
             if (entered) {
-                Pacman_UI_ShowLose(game.score);
+                Display_GameLose(game.score);
             }
             if (selectJustPressed) {
                 currentState = IDLE;
