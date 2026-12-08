@@ -38,6 +38,10 @@
 #define BUZZER_PIN  GPIO_PIN_8
 #define BUZZER_PORT GPIOA
 
+// SET BUTTON: PC3 (CN7 pin 37), other side to GND; same job as pressing the joystick in
+#define SET_BUTTON_PIN   GPIO_PIN_3
+#define SET_BUTTON_PORT  GPIOC
+
 #define BLACK   0x0000
 #define WHITE   0xFFFF
 #define YELLOW  0xFFE0
@@ -84,6 +88,11 @@ void Pacman_GPIO_Init(void)
     GPIOC->MODER &= ~MODER_MASK(2);
     GPIOC->MODER |= MODER_OUT(2);
     GPIOC->PUPDR &= ~PUPDR_MASK(2);
+
+    // PC3 = set button: input (MODER 00) with pull-up, so it reads 0 while pressed.
+    GPIOC->MODER &= ~MODER_MASK(3);
+    GPIOC->PUPDR &= ~PUPDR_MASK(3);
+    GPIOC->PUPDR |= PUPDR_PU(3);
 }
  
 static void ChaseLed_Set(bool on)
@@ -1067,16 +1076,17 @@ void Display_Level(uint8_t level)
 
 // array of "strings", has to be pointers because C doesnt have native strings
 static const char *MAP_NAMES[MAP_COUNT] = { "STANDARD", "JUNGLE", "DESERT", "TUNDRA" };
+static bool mapLocked = false; // true after SET: left/right can't change the map
 
 void Display_Map(MapId_t map)
 {
     char text[24];
 
-    // Clear previous map name and show the current one
+    // Clear previous map name and show the current one (green with no arrows once it is set)
     Display_fillRect(6, 102, 116, 8, BLACK);
-    snprintf(text, sizeof(text), "< MAP: %s >", MAP_NAMES[map]);
+    snprintf(text, sizeof(text), mapLocked ? "MAP: %s" : "< MAP: %s >", MAP_NAMES[map]);
     Display_setTextSize(1, 1);
-    Display_setTextColor(CYAN);
+    Display_setTextColor(mapLocked ? GREEN : CYAN);
     Display_setCursor(64 - 3 * (int)strlen(text), 102);
     Display_print(text);
 }
@@ -1144,9 +1154,22 @@ void Display_Countdown(uint8_t count)
     Display_print(text);
 }
 
+#define SPEED_UP_SHOW_TICKS 150U // how long the "SPEED UP!" banner stays (150 x 10 ms = 1.5 s)
+static uint32_t speedUpEnd;      // timer value when the "SPEED UP!" banner goes away
+
 void Display_Score(uint16_t score, uint8_t level)
 {
     char text[20];
+
+        // right after the difficulty goes up, show a red banner instead of the score
+    if ((int32_t)(speedUpEnd - timer) > 0) {
+        Display_fillRect(0, 0, Display_width(), HUD_H, RED);
+        Display_setTextSize(1, 1);
+        Display_setTextColor(WHITE);
+        Display_setCursor(37, 4);
+        Display_print("SPEED UP!");
+        return;
+    }
 
     Display_fillRect(0, 0, Display_width(), HUD_H, BLACK);
     Display_setTextSize(1, 1);
@@ -1251,6 +1274,24 @@ static uint8_t TileLook(int tx, int ty)
     return look;
 }
 
+// terrain color of a tile (no dot / arrow / fruit)
+static uint16_t TileBg(int tx, int ty)
+{
+    Tile_t t = game.maze[ty][tx];
+    if (t == WALL) {
+        return WALL_COLOR[game.map];
+    } else if (game.trail[ty][tx]) {
+        return SLUDGE;
+    } else if (t == ICE) {
+        return ICE_BLUE;
+    } else if (t == QUICKSAND) {
+        return SAND;
+    } else if (BeltDir(t) != NONE) {
+        return GRAY;
+    }
+    return BLACK;
+}
+
 static void Display_Tile(int tx, int ty)
 {
     if (!inBounds(tx, ty)) {
@@ -1263,19 +1304,7 @@ static void Display_Tile(int tx, int ty)
     Tile_t t = game.maze[ty][tx];
 
     // background (terrain)
-    uint16_t bg = BLACK;
-    if (t == WALL) {
-        bg = WALL_COLOR[game.map];
-    } else if (game.trail[ty][tx]) {
-        bg = SLUDGE;
-    } else if (t == ICE) {
-        bg = ICE_BLUE;
-    } else if (t == QUICKSAND) {
-        bg = SAND;
-    } else if (BeltDir(t) != NONE) {
-        bg = GRAY;
-    }
-    Display_fillRect(x, y, TILE_PX, TILE_PX, bg);
+    Display_fillRect(x, y, TILE_PX, TILE_PX, TileBg(tx, ty));
 
     // conveyor arrow
     switch (t) {
@@ -1440,11 +1469,12 @@ static void Display_RememberSprites(void)
 // -----------------------------------------------------------------------------------------------
 static bool shownMagnetOn;
 static int shownMagnetX, shownMagnetY; // ring center last drawn, maze pixels
-
-// cx, cy = ring center in maze pixels
-static void Display_MagnetRing(int cx, int cy, uint16_t color)
+// Draws (or erases) the magnet ring one pixel at a time, centered on cx, cy in maze pixels.
+// Clipped to the maze so it never draws over the score bar. Erasing puts back the terrain or dot
+// color under each pixel, so nothing else on screen (like Pac-Man or a ghost) gets wiped.
+static void Display_MagnetRing(int cx, int cy, bool erase)
 {
-    // midpoint circle, one pixel at a time so it can be clipped to the maze (never over the score bar)
+    const Fruit_t *f = &game.powerUp.fruit;
     int x = MAGNET_RADIUS_PX;
     int y = 0;
     int err = 1 - x;
@@ -1452,9 +1482,25 @@ static void Display_MagnetRing(int cx, int cy, uint16_t color)
         const int px[8] = { cx + x, cx + y, cx - y, cx - x, cx - x, cx - y, cx + y, cx + x };
         const int py[8] = { cy + y, cy + x, cy + x, cy + y, cy - y, cy - x, cy - x, cy - y };
         for (int i = 0; i < 8; i++) {
-            if (px[i] >= 0 && px[i] < MAZE_W * TILE_PX && py[i] >= 0 && py[i] < MAZE_H * TILE_PX) {
-                Display_drawPixel(px[i], py[i] + HUD_H, color);
+            if (px[i] < 0 || px[i] >= MAZE_W * TILE_PX || py[i] < 0 || py[i] >= MAZE_H * TILE_PX) {
+                continue;
             }
+            int tx = px[i] / TILE_PX;
+            int ty = py[i] / TILE_PX;
+            uint16_t color = FX_MAGNET;
+
+            if (erase) {
+                if (BeltDir(game.maze[ty][tx]) != NONE || (f->is_active && f->tx == tx && f->ty == ty)) {
+                    shownTile[ty][tx] = 0xFF; // arrow or fruit here: step 2 redraws the whole tile
+                    continue;
+                }
+                // terrain color, or the dot color if the pixel is on the 2x2 dot
+                int dx = px[i] - (tx * TILE_PX + TILE_PX / 2);
+                int dy = py[i] - (ty * TILE_PX + TILE_PX / 2);
+                bool onDot = game.dots[ty][tx] && dx >= -1 && dx <= 0 && dy >= -1 && dy <= 0;
+                color = onDot ? PEACH : TileBg(tx, ty);
+            }
+            Display_drawPixel(px[i], py[i] + HUD_H, color);
         }
         y++;
         if (err < 0) {
@@ -1466,31 +1512,7 @@ static void Display_MagnetRing(int cx, int cy, uint16_t color)
     }
 }
 
-// redraw only the tiles the ring passes through
-static void Display_EraseMagnetRing(int cx, int cy)
-{
-    const int r = MAGNET_RADIUS_PX;
-    for (int ty = (cy - r) / TILE_PX; ty <= (cy + r) / TILE_PX; ty++) {
-        for (int tx = (cx - r) / TILE_PX; tx <= (cx + r) / TILE_PX; tx++) {
-            int x0 = tx * TILE_PX, x1 = x0 + TILE_PX - 1;
-            int y0 = ty * TILE_PX, y1 = y0 + TILE_PX - 1;
-            // nearest and farthest point of this tile from the center
-            int nx = (cx < x0) ? x0 : ((cx > x1) ? x1 : cx);
-            int ny = (cy < y0) ? y0 : ((cy > y1) ? y1 : cy);
-            int fx = (cx - x0 > x1 - cx) ? x0 : x1;
-            int fy = (cy - y0 > y1 - cy) ? y0 : y1;
-            int dNear = (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy);
-            int dFar  = (fx - cx) * (fx - cx) + (fy - cy) * (fy - cy);
-            if (dNear <= (r + 1) * (r + 1) && dFar >= (r - 1) * (r - 1)) {
-                Display_Tile(tx, ty); // skips tiles outside the maze
-            }
-        }
-    }
-}
-#define SPEED_UP_SHOW_TICKS 150U // how long the "SPEED UP!" banner stays (150 x 10 ms = 1.5 s)
-static uint8_t shownPhase;       // difficulty phase shown in the score bar
-static bool speedUpShowing;      // true while the banner is up
-static uint32_t speedUpEnd;      // timer value when the banner goes away
+static bool shownBanner;
 
 void Game_DrawFull(void)
 {
@@ -1501,6 +1523,8 @@ void Game_DrawFull(void)
             Display_Tile(tx, ty);
         }
     }
+    speedUpEnd = timer; // a new game never starts with the banner
+    shownBanner = false;
     shownScore = game.score;
     Display_Score(game.score, game.level);
     shownMagnetOn = false; // the ring is drawn on the next update if the magnet is running
@@ -1511,6 +1535,21 @@ void Game_DrawFull(void)
 void Game_DrawOnlyChanged(void)
 {
     bool changed = false;
+    
+    // 0. magnet ring: move it first, before the sprites are erased, so they are only blank for a moment
+    bool magnetOn = (game.powerUp.active == FRUIT_MAGNET);
+    int pacX = game.pacman.x >> Q;
+    int pacY = game.pacman.y >> Q;
+    if (shownMagnetOn && (!magnetOn || pacX != shownMagnetX || pacY != shownMagnetY)) {
+        Display_MagnetRing(shownMagnetX, shownMagnetY, true);
+        changed = true;
+    }
+    if (magnetOn != shownMagnetOn) {
+        changed = true;
+    }
+    shownMagnetOn = magnetOn;
+    shownMagnetX = pacX;
+    shownMagnetY = pacY;
 
     // 1. erase sprites that moved or changed look
     if ((game.pacman.x >> Q) != shownPac.x || (game.pacman.y >> Q) != shownPac.y || PacLook() != shownPac.look) {
@@ -1524,17 +1563,6 @@ void Game_DrawOnlyChanged(void)
             changed = true;
         }
     }
-    // 1b. magnet ring: erase the old one when Pac-Man moves or the effect ends
-    bool magnetOn = (game.powerUp.active == FRUIT_MAGNET);
-    int pacX = game.pacman.x >> Q;
-    int pacY = game.pacman.y >> Q;
-    if (shownMagnetOn && (!magnetOn || pacX != shownMagnetX || pacY != shownMagnetY)) {
-        Display_EraseMagnetRing(shownMagnetX, shownMagnetY);
-        changed = true;
-    }
-    if (magnetOn != shownMagnetOn) {
-        changed = true;
-    }
 
     // 2. tiles whose dot / trail / fruit changed
     for (int ty = 0; ty < MAZE_H; ty++) {
@@ -1546,38 +1574,23 @@ void Game_DrawOnlyChanged(void)
         }
     }
 
+    // 3. redraw sprites that moved or changed look
     if (changed) {
-        if (magnetOn) {
-            Display_MagnetRing(pacX, pacY, FX_MAGNET);
-        }
-        shownMagnetOn = magnetOn;
-        shownMagnetX = pacX;
-        shownMagnetY = pacY;
         Display_Sprites();
         Display_RememberSprites();
+        if (magnetOn) {
+            Display_MagnetRing(pacX, pacY, false); // ring last, so sprites are redrawn right after their erase
+        }
     }
 
-    // 4. score bar, or a red "SPEED UP!" banner for 1.5 s when the difficulty goes up
-    if (game.phase != shownPhase) {
-        shownPhase = game.phase;
-        speedUpShowing = true;
-        speedUpEnd = timer + SPEED_UP_SHOW_TICKS;
-        Display_fillRect(0, 0, Display_width(), HUD_H, RED);
-        Display_setTextSize(1, 1);
-        Display_setTextColor(WHITE);
-        Display_setCursor(37, 4);
-        Display_print("SPEED UP!");
-    }
-    if (speedUpShowing) {
-        if ((int32_t)(speedUpEnd - timer) <= 0) {
-            speedUpShowing = false;
-            shownScore = game.score;
-            Display_Score(game.score, game.level); // back to the normal bar, now with an extra '+'
-        }
-    } else if (game.score != shownScore) {
+        // 4. score bar (shows "SPEED UP!" for a moment after the difficulty goes up)
+    bool banner = (int32_t)(speedUpEnd - timer) > 0;
+    if (banner != shownBanner || game.score != shownScore) {
+        shownBanner = banner;
         shownScore = game.score;
         Display_Score(game.score, game.level);
     }
+
 }
 
 // -----------------------------------------------------------------------------------------------
@@ -1625,16 +1638,24 @@ void Pacman_State_Machine(void){
     uint32_t buttons = TFTShield18_readButtons();
     // the shield's LEFT now points up the screen, RIGHT down, DOWN left and UP right.
     bool selectPressed = (buttons & TFTSHIELD_BUTTON_IN)    == 0;
+    bool setPressed    = (SET_BUTTON_PORT->IDR & SET_BUTTON_PIN) == 0;
     bool upPressed     = (buttons & TFTSHIELD_BUTTON_LEFT)  == 0;
     bool downPressed   = (buttons & TFTSHIELD_BUTTON_RIGHT) == 0;
     bool leftPressed   = (buttons & TFTSHIELD_BUTTON_DOWN)  == 0;
     bool rightPressed  = (buttons & TFTSHIELD_BUTTON_UP)    == 0;
  
-    static bool wasSelect = false, wasLeft = false, wasRight = false;
+    static bool wasSelect = false, wasLeft = false, wasRight = false, wasSet = false;
     bool selectJustPressed = selectPressed && !wasSelect;
     bool leftJustPressed   = leftPressed    && !wasLeft;
     bool rightJustPressed  = rightPressed   && !wasRight;
+    // map button: ignore a second press within 200 ms (button bounce)
+    static uint32_t lastSetTick = 0;
+    bool setJustPressed = setPressed && !wasSet && (timer - lastSetTick) >= 20U;
+    if (setJustPressed) {
+        lastSetTick = timer;
+    }
     wasSelect = selectPressed;
+    wasSet    = setPressed;
     wasLeft   = leftPressed;
     wasRight  = rightPressed;
  
@@ -1652,12 +1673,14 @@ void Pacman_State_Machine(void){
                 Display_Welcome(selectedLevel, selectedMap);
             }
  
-            // Left/Right picks the map
-            // the UI can read it with Pacman_GetMap()
-            if (leftJustPressed) {
+            // Left/Right picks the map until SET locks it in; SET again unlocks it
+            if (setJustPressed) {
+                mapLocked = !mapLocked;
+                Display_Map(selectedMap);
+            } else if (!mapLocked && leftJustPressed) {
                 selectedMap = (MapId_t)((selectedMap + MAP_COUNT - 1) % MAP_COUNT);
                 Display_Map(selectedMap);
-            } else if (rightJustPressed) {
+            } else if (!mapLocked && rightJustPressed) {
                 selectedMap = (MapId_t)((selectedMap + 1) % MAP_COUNT);
                 Display_Map(selectedMap);
             }
@@ -1720,6 +1743,7 @@ void Pacman_State_Machine(void){
  
             // Fixed timestep, with a small catch-up limit so a slow frame can't spiral
             State_t result = PLAY_SEQUENCE;
+            uint8_t phaseBefore = game.phase;
             uint16_t dotsBefore = game.dotsLeft;
             bool ticked = false;
             uint8_t steps = 0;
@@ -1736,8 +1760,11 @@ void Pacman_State_Machine(void){
             // LED and buzzer both flag a ghost locked on
             bool chasing = Game_AnyGhostChasing();
             ChaseLed_Set(chasing);
-                        if (game.dotsLeft < dotsBefore) {
+            if (game.dotsLeft < dotsBefore) {
                 dotBeepEnd = timer + DOT_BEEP_TICKS; // a dot was eaten: start a short blip
+            }
+            if (game.phase > phaseBefore) {
+                speedUpEnd = timer + SPEED_UP_SHOW_TICKS; // difficulty went up: show the banner
             }
             Buzzer_Update(chasing);
             
