@@ -38,10 +38,12 @@
 #define BUZZER_PIN  GPIO_PIN_8
 #define BUZZER_PORT GPIOA
 
-// SET BUTTON: PC3 (CN7 pin 37), other side to GND; same job as pressing the joystick in
+// SET BUTTON: PC3, sets map
 #define SET_BUTTON_PIN   GPIO_PIN_3
 #define SET_BUTTON_PORT  GPIOC
 
+
+// COLORS
 #define BLACK   0x0000
 #define WHITE   0xFFFF
 #define YELLOW  0xFFE0
@@ -67,7 +69,9 @@
 #define FX_SLUDGE_OLD    0x01E0
 #define FX_MAGNET        0xF800
 
-// Power-up graphics dimensions
+// GRAPHICS CONSTANTS
+#define SPEED_UP_SHOW_TICKS 150U // how long the "SPEED UP!" banner stays (150 x 10 ms = 1.5 s)
+// power-up graphics constants
 #define PHASE_RADIUS     5
 #define ICE_BLOCK_RADIUS 4
 #define MAGNET_ICON_SIZE 7
@@ -1056,14 +1060,13 @@ void Display_Init(void)
     Display_fillScreen(BLACK);
 }
 
-// -----------------------------------------------------------------------------------------------
-//  GAME STATE BASED AND INFO METHODS
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
+//  GRAPHICS: GAME STATE BASED AND INFO METHODS
+// ======================================================================
 
 void Display_Level(uint8_t level)
 {
     char text[20];
-
     // Clear previous level
     Display_fillRect(6, 74, 116, 20, BLACK);
     // display current level
@@ -1076,13 +1079,12 @@ void Display_Level(uint8_t level)
 
 // array of "strings", has to be pointers because C doesnt have native strings
 static const char *MAP_NAMES[MAP_COUNT] = { "STANDARD", "JUNGLE", "DESERT", "TUNDRA" };
-static bool mapLocked = false; // true after SET: left/right can't change the map
+static bool mapLocked = false; // true after it is set w/ button
 
 void Display_Map(MapId_t map)
 {
     char text[24];
-
-    // Clear previous map name and show the current one (green with no arrows once it is set)
+    // clear previous map name and show the current one (green with no arrows once it is set)
     Display_fillRect(6, 102, 116, 8, BLACK);
     snprintf(text, sizeof(text), mapLocked ? "MAP: %s" : "< MAP: %s >", MAP_NAMES[map]);
     Display_setTextSize(1, 1);
@@ -1123,10 +1125,9 @@ void Display_Welcome(uint8_t level, MapId_t map)
     Display_fillCircle(102, 52, 8, PINK);
     Display_fillRect(94, 52, 17, 8, PINK);
 
-    // Difficulty and map
+    // DIFFICULTY, MAP, INSTRUCTIONS
     Display_Level(level);
     Display_Map(map);
-    // Instructions
     Display_setTextColor(WHITE);
     Display_setTextSize(1, 1);
     Display_setCursor(7, 124);
@@ -1154,14 +1155,12 @@ void Display_Countdown(uint8_t count)
     Display_print(text);
 }
 
-#define SPEED_UP_SHOW_TICKS 150U // how long the "SPEED UP!" banner stays (150 x 10 ms = 1.5 s)
 static uint32_t speedUpEnd;      // timer value when the "SPEED UP!" banner goes away
 
 void Display_Score(uint16_t score, uint8_t level)
 {
     char text[20];
-
-        // right after the difficulty goes up, show a red banner instead of the score
+    // right after the difficulty goes up, show a red banner instead of the score
     if ((int32_t)(speedUpEnd - timer) > 0) {
         Display_fillRect(0, 0, Display_width(), HUD_H, RED);
         Display_setTextSize(1, 1);
@@ -1171,10 +1170,10 @@ void Display_Score(uint16_t score, uint8_t level)
         return;
     }
 
+    // display the score and level in the top
     Display_fillRect(0, 0, Display_width(), HUD_H, BLACK);
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
-
     snprintf(text, sizeof(text), "Score:%u", (unsigned)score);
     Display_setCursor(2, 4);
     Display_print(text);
@@ -1195,17 +1194,17 @@ void Display_GameWin(uint16_t score)
     Display_setTextColor(GREEN);
     Display_setCursor(16, 20);
     Display_print("YOU WIN!");
-
-    // Final score and return text
+    // final score and return text
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
     Display_setCursor(31, 60);
     Display_print("FINAL SCORE");
-    // Display score
+
+    // display score and instructions
     snprintf(text, sizeof(text), "%d", score);
     Display_setTextSize(3, 3);
     Display_setTextColor(YELLOW);
-   Display_setCursor(64 - 9 * (int)strlen(text), 76);
+    Display_setCursor(64 - 9 * (int)strlen(text), 76);
     Display_print(text);
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
@@ -1226,18 +1225,17 @@ void Display_GameLose(uint16_t score)
     Display_setCursor(10, 20);
     Display_print("GAME OVER");
 
-    // Final score text
+    // final score text
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
     Display_setCursor(31, 60);
     Display_print("FINAL SCORE");
-    // Display score
+    // display score and instructions
     snprintf(text, sizeof(text), "%d", score);
     Display_setTextSize(3, 3);
     Display_setTextColor(YELLOW);
     Display_setCursor(64 - 9 * (int)strlen(text), 76);
     Display_print(text);
-    // Return instructions
     Display_setTextSize(1, 1);
     Display_setTextColor(WHITE);
     Display_setCursor(22, 130);
@@ -1247,20 +1245,17 @@ void Display_GameLose(uint16_t score)
 }
 
 
-// -----------------------------------------------------------------------------------------------
-//  MAZE DRAWING METHODS
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
+//  GRAPICS: MAZE DRAWING METHODS
+// ======================================================================
 
-// The game is drawn in portrait (128 x 160): 16 px score bar on top, then the 16 x 18 tile maze.
-// Only tiles that changed are redrawn each tick so the display keeps up.
-
+// map wall colors for each map
 static const uint16_t WALL_COLOR[MAP_COUNT] = { BLUE, GREEN, ORANGE, WHITE };
-
 // what a tile currently looks like (dot, trail, fruit); used to spot tiles that need a redraw
 static uint8_t shownTile[MAZE_H][MAZE_W];
 static uint16_t shownScore;
 
-
+// returns tile type
 static uint8_t TileLook(int tx, int ty)
 {
     uint8_t look = game.dots[ty][tx] ? 1U : 0U;
@@ -1302,10 +1297,8 @@ static void Display_Tile(int tx, int ty)
     int cx = x + TILE_PX / 2;
     int cy = y + TILE_PX / 2;
     Tile_t t = game.maze[ty][tx];
-
     // background (terrain)
     Display_fillRect(x, y, TILE_PX, TILE_PX, TileBg(tx, ty));
-
     // conveyor arrow
     switch (t) {
         case BELT_UP:
@@ -1323,23 +1316,20 @@ static void Display_Tile(int tx, int ty)
         default:
             break;
     }
-
-    // dot
+    // dots
     if (game.dots[ty][tx]) {
         Display_fillRect(cx - 1, cy - 1, 2, 2, PEACH);
     }
-
     // fruit (color shows the power-up)
     const Fruit_t *f = &game.powerUp.fruit;
     if (f->is_active && f->tx == tx && f->ty == ty) {
         static const uint16_t FRUIT_COLOR[FRUIT_TYPE_COUNT] = { BLACK, CYAN, PINK, GREEN, RED };
         Display_fillCircle(cx - 1, cy - 1, 3, FRUIT_COLOR[f->type]);
     }
-
     shownTile[ty][tx] = TileLook(tx, ty);
 }
 
-// redraw the tiles under a sprite's 7x7 box (pixel center px, py in maze space)
+// redraw the tiles under a sprite's 7x7 box 
 static void Display_EraseSprite(int px, int py)
 {
     for (int ty = (py - 3) / TILE_PX; ty <= (py + 3) / TILE_PX; ty++) {
@@ -1349,9 +1339,9 @@ static void Display_EraseSprite(int px, int py)
     }
 }
 
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
 //  CHARACTER DRAWING METHODS
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
 
 // POSITION_T = X, Y
 // DIRECTION_T = UP, DOWN, LEFT, RIGHT
@@ -1415,9 +1405,9 @@ void Display_Ghost(int x, int y, uint16_t color, bool chasing)
 }
 
 
-// -----------------------------------------------------------------------------------------------
-//  FRAME DRAWING (called from the state machine)
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
+//  GRAPHICS: FRAME DRAWING 
+// ======================================================================
 typedef struct {
     int x; // last drawn center, maze pixels
     int y;
@@ -1464,14 +1454,14 @@ static void Display_RememberSprites(void)
     }
 }
 
-// -----------------------------------------------------------------------------------------------
-//  MAGNET RING (shows the magnet's pull radius around Pac-Man)
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
+//  GRAPHICS: MAGNET DISPLAYING
+// ======================================================================
 static bool shownMagnetOn;
 static int shownMagnetX, shownMagnetY; // ring center last drawn, maze pixels
-// Draws (or erases) the magnet ring one pixel at a time, centered on cx, cy in maze pixels.
-// Clipped to the maze so it never draws over the score bar. Erasing puts back the terrain or dot
-// color under each pixel, so nothing else on screen (like Pac-Man or a ghost) gets wiped.
+
+// draw a hollow circle around Pacman to show the magnet's range 
+// if erase is true, redraw the terrain instead of the ring
 static void Display_MagnetRing(int cx, int cy, bool erase)
 {
     const Fruit_t *f = &game.powerUp.fruit;
@@ -1488,7 +1478,7 @@ static void Display_MagnetRing(int cx, int cy, bool erase)
             int tx = px[i] / TILE_PX;
             int ty = py[i] / TILE_PX;
             uint16_t color = FX_MAGNET;
-
+            // if the pixel is on a conveyor arrow or fruit redraw whole tile instead of the ring
             if (erase) {
                 if (BeltDir(game.maze[ty][tx]) != NONE || (f->is_active && f->tx == tx && f->ty == ty)) {
                     shownTile[ty][tx] = 0xFF; // arrow or fruit here: step 2 redraws the whole tile
@@ -1512,8 +1502,10 @@ static void Display_MagnetRing(int cx, int cy, bool erase)
     }
 }
 
+// make sure banner does not get redrawn randomly
 static bool shownBanner;
 
+// redraw the entire maze and sprites, used at the start of a game or after a pause
 void Game_DrawFull(void)
 {
     Display_setRotation(0); // portrait: 128 x 160
@@ -1532,6 +1524,7 @@ void Game_DrawFull(void)
     Display_RememberSprites();
 }
 
+// redraw only the tiles and sprites that changed since the last frame, used every game tick
 void Game_DrawOnlyChanged(void)
 {
     bool changed = false;
@@ -1583,7 +1576,7 @@ void Game_DrawOnlyChanged(void)
         }
     }
 
-        // 4. score bar (shows "SPEED UP!" for a moment after the difficulty goes up)
+    // 4. score bar (shows "SPEED UP!" for a moment after the difficulty goes up)
     bool banner = (int32_t)(speedUpEnd - timer) > 0;
     if (banner != shownBanner || game.score != shownScore) {
         shownBanner = banner;
@@ -1593,15 +1586,16 @@ void Game_DrawOnlyChanged(void)
 
 }
 
-// -----------------------------------------------------------------------------------------------
+// ======================================================================
 //  BUZZER (plays a tone while a ghost is chasing)
-// -----------------------------------------------------------------------------------------------
-#define DOT_BEEP_TICKS 4U   // dot blip length in timer ticks (4 x 10 ms = 40 ms)
+// ======================================================================
+#define DOT_BEEP_TICKS 4U   // dot beep length in timer ticks (4 x 10 ms = 40 ms)
 
 static uint32_t dotBeepEnd; // timer value when the current dot blip stops
-static uint8_t buzzerMode;  // what the buzzer is playing now: 0 off, 1 chase tone, 2 dot blip
+static uint8_t buzzerMode;  // 0 off, 1 chase tone, 2 dot blip
 
-// Dot blip wins over the chase tone; the note is only changed when the mode changes.
+// dot blip takes priority over the chase tone 
+// note is only changes when the mode changes
 static void Buzzer_Update(bool chasing)
 {
     uint8_t mode = ((int32_t)(dotBeepEnd - timer) > 0) ? 2U : (chasing ? 1U : 0U);
@@ -1609,7 +1603,6 @@ static void Buzzer_Update(bool chasing)
         return;
     }
     buzzerMode = mode;
-
     if (mode == 0U) {
         buzzerDisable(&buzzer1);
         return;
@@ -1630,13 +1623,14 @@ static void Buzzer_Off(void)
     Buzzer_Update(false);
 }
 
-
-
+// ======================================================================
+//  PACMAN STATE MACHINE
+// ======================================================================
 
 void Pacman_State_Machine(void){
     // ---- inputs (active low) ----
     uint32_t buttons = TFTShield18_readButtons();
-    // the shield's LEFT now points up the screen, RIGHT down, DOWN left and UP right.
+    // the shield's LEFT points up the screen, RIGHT down, DOWN left and UP right.
     bool selectPressed = (buttons & TFTSHIELD_BUTTON_IN)    == 0;
     bool setPressed    = (SET_BUTTON_PORT->IDR & SET_BUTTON_PIN) == 0;
     bool upPressed     = (buttons & TFTSHIELD_BUTTON_LEFT)  == 0;
@@ -1672,7 +1666,6 @@ void Pacman_State_Machine(void){
                 Buzzer_Off();
                 Display_Welcome(selectedLevel, selectedMap);
             }
- 
             // Left/Right picks the map until SET locks it in; SET again unlocks it
             if (setJustPressed) {
                 mapLocked = !mapLocked;
@@ -1684,7 +1677,6 @@ void Pacman_State_Machine(void){
                 selectedMap = (MapId_t)((selectedMap + 1) % MAP_COUNT);
                 Display_Map(selectedMap);
             }
- 
             // Read the knob once when Select is pressed
             // If the read fails, stay in IDLE so the player can press Select again
             uint8_t level;
@@ -1709,7 +1701,6 @@ void Pacman_State_Machine(void){
         case COUNTDOWN: {
             // TIM2 adds one tick every 10 ms, so 100 ticks equal one second.
             uint32_t elapsedSeconds = (timer - countdownStartTick) / 100U;
- 
             if (elapsedSeconds >= 3U) {
                 countdownNumber = 0U;
                 lastGameTick = timer;
@@ -1729,7 +1720,6 @@ void Pacman_State_Machine(void){
                 lastGameTick = timer;
                 Game_DrawFull();
             }
- 
             // Buffer the requested direction; the game applies it at the next junction
             if (upPressed) {
                 game.pacman.next_dir = UP;
@@ -1740,7 +1730,7 @@ void Pacman_State_Machine(void){
             } else if (rightPressed) {
                 game.pacman.next_dir = RIGHT;
             }
- 
+
             // Fixed timestep, with a small catch-up limit so a slow frame can't spiral
             State_t result = PLAY_SEQUENCE;
             uint8_t phaseBefore = game.phase;
@@ -1766,6 +1756,7 @@ void Pacman_State_Machine(void){
             if (game.phase > phaseBefore) {
                 speedUpEnd = timer + SPEED_UP_SHOW_TICKS; // difficulty went up: show the banner
             }
+            
             Buzzer_Update(chasing);
             
             if (ticked) {
